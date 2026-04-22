@@ -1,0 +1,8 @@
+*
+.*
+!.gitignore
+!.gitkeep
+!web
+!web/**
+!main.py
+!launcher.sh
