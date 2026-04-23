@@ -39,6 +39,9 @@ const resetHeading = () => {
 }
 
 const startCmd = (message: string) => {
+  // Protège contre un startCmd rappelé sans stopCmd entre (touch, ou dpad
+  // enchaîné) : sinon l'ancien interval fuit et les heartbeats s'accumulent.
+  if (heartbeatInterval.value) clearInterval(heartbeatInterval.value)
   send({cmd: message})
   heartbeatInterval.value = setInterval(() => {
     send({type: 'heartbeat'})
@@ -96,13 +99,33 @@ useRafFn(() => {
 })
 
 const wsOk = computed(() => status.value === 'OPEN')
+
+// --- Plein écran ------------------------------------------------------------
+// 'off' : HUD + vidéo normale
+// 'clean' : vidéo seule, fond noir
+// 'fancy' : vidéo seule + fond vidéo cover floutée (2e flux MJPEG — plus joli
+//           mais double la bande passante caméra ; à fuir si ça saccade)
+const fsMode = ref<'off' | 'clean' | 'fancy'>('off')
+const cycleFullscreen = () => {
+  fsMode.value = fsMode.value === 'off' ? 'fancy'
+              : fsMode.value === 'fancy' ? 'clean'
+              : 'off'
+}
+const isFullscreen = computed(() => fsMode.value !== 'off')
 </script>
 
 <template>
-  <div class="stage">
+  <div class="stage" :class="{ fullscreen: isFullscreen, fancy: fsMode === 'fancy' }">
+    <img
+      v-if="fsMode === 'fancy'"
+      :src="'/camera'"
+      alt=""
+      aria-hidden="true"
+      class="cam-bg"
+    />
     <img :src="'/camera'" alt="" class="cam" />
 
-    <div class="hud hud-top">
+    <div v-if="!isFullscreen" class="hud hud-top">
       <span class="badge" :class="{ ok: wsOk, ko: !wsOk }" :title="status">●</span>
       <span class="badge">
         {{ distanceCm === null ? '—' : distanceCm.toFixed(0) + ' cm' }}
@@ -116,7 +139,7 @@ const wsOk = computed(() => status.value === 'OPEN')
       <span v-if="gamepadSupported && pad" class="badge">🎮</span>
     </div>
 
-    <div class="hud hud-actions">
+    <div v-if="!isFullscreen" class="hud hud-actions">
       <button class="pill" :class="{ active: override }" @click="toggleOverride">
         Override
       </button>
@@ -126,9 +149,17 @@ const wsOk = computed(() => status.value === 'OPEN')
       <button class="pill" v-if="mode === 'world'" @click="resetHeading">
         ↺ cap
       </button>
+      <button class="pill icon" @click="cycleFullscreen" title="Plein écran">⛶</button>
     </div>
 
-    <div class="dpad hud">
+    <button
+      v-if="isFullscreen"
+      class="fs-exit"
+      @click="cycleFullscreen"
+      :title="fsMode === 'fancy' ? 'Plein écran (fond noir)' : 'Quitter plein écran'"
+    >⛶</button>
+
+    <div v-if="!isFullscreen" class="dpad hud">
       <button
         class="dpad-btn up"
         :class="{ disabled: obstacle && !override }"
@@ -180,7 +211,41 @@ html, body, #app {
   height: 100%;
   object-fit: contain;
   display: block;
+  z-index: 1;
 }
+
+.cam-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  filter: blur(28px) saturate(1.4);
+  opacity: 0.35;
+  transform: scale(1.08); /* masque les bords délavés par le blur */
+  pointer-events: none;
+  z-index: 0;
+}
+
+.fs-exit {
+  position: absolute;
+  top: 0.75rem;
+  right: 0.75rem;
+  z-index: 3;
+  width: 2.2rem;
+  height: 2.2rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(6px);
+  color: rgba(236, 240, 241, 0.7);
+  font-size: 1rem;
+  cursor: pointer;
+  opacity: 0.4;
+  transition: opacity 0.15s ease, background 0.15s ease;
+}
+.fs-exit:hover { opacity: 1; background: rgba(0, 0, 0, 0.7); }
 
 .hud {
   position: absolute;
@@ -255,6 +320,10 @@ html, body, #app {
   border-color: #e67e22;
   color: #fff;
   font-weight: 600;
+}
+.pill.icon {
+  padding: 0.4rem 0.6rem;
+  line-height: 1;
 }
 
 .dpad {

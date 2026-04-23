@@ -77,8 +77,24 @@ def measure_distance_cm():
     t2 = time.monotonic()
     return (t2 - t1) * 34000 / 2
 
+# Tuning MJPEG, prio latence puis fps. Tout tweakable en un endroit :
+# - SIZE 320x240 : petit, se capture et s'encode vite, JPEGs ~3-5 KB
+# - FPS 60 : demi-période de capture ~8 ms (contre 17 ms à 30)
+# - QUALITY 30 : toujours lisible pour piloter, JPEGs ~2x plus petits qu'à 60
+# - Saturation 0 : rendu N&B, les canaux chroma deviennent plats et compressent
+#   quasi gratuitement → encore -20/-30% sur la taille à basse qualité
+# Baisser SIZE ou QUALITY encore si WiFi à la ramasse ; baisser FPS si CPU sature.
+CAMERA_SIZE = (320, 240)
+CAMERA_FPS = 60
+JPEG_QUALITY = 30
+
 picam = Picamera2()
-picam.configure(picam.create_video_configuration(main={"size": (640, 480)}))
+picam.configure(picam.create_video_configuration(
+    main={"size": CAMERA_SIZE, "format": "YUV420"},  # YUV420 = chemin JPEG le plus direct
+    controls={"FrameRate": float(CAMERA_FPS), "Saturation": 0.0},
+    buffer_count=2,
+))
+picam.options["quality"] = JPEG_QUALITY
 picam.start()
 
 # Approximation (left, right) ∈ [-1,1]² pour chaque commande discrète,
@@ -101,7 +117,7 @@ def apply_cmd(cmd):
     state['last_motor'] = _CMD_MOTOR.get(cmd, (0.0, 0.0))
     getattr(bot, cmd)()
 
-MAX_DRIVE = 99
+MAX_DRIVE = 95
 
 def _set_motors(left, right):
     """Applique (left, right) ∈ [-1,1]² aux moteurs (+ = avance) et met à jour
@@ -236,7 +252,10 @@ async def camera_handler(request):
     try:
         while True:
             buf = io.BytesIO()
-            # capture bloquante → dans un thread pour ne pas figer l'event loop
+            # capture_file bloque dans le thread jusqu'à ce que la caméra ait
+            # une nouvelle frame, donc la boucle tourne naturellement à CAMERA_FPS
+            # sans qu'on ait besoin d'un sleep. Tout sleep ajouté ici = latence
+            # ajoutée pour rien.
             await loop.run_in_executor(
                 None, functools.partial(picam.capture_file, buf, format='jpeg')
             )
@@ -246,7 +265,6 @@ async def camera_handler(request):
                 f'Content-Length: {len(jpeg)}\r\n\r\n'.encode()
                 + jpeg + b'\r\n'
             )
-            await asyncio.sleep(1/15)  # ~15 fps
     except (asyncio.CancelledError, ConnectionResetError):
         pass
     finally:
